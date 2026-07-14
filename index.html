@@ -543,6 +543,7 @@ let audioCtx=null;
 function startRun(){
   const segs=builderWorkout.segs.filter(s=>s.seconds>0);
   if(!segs.length){toast("Add at least one segment first");return;}
+  primeMedia(); // this runs inside the tap that started the ride — unlocks iOS voice
   run={segs, idx:0, remaining:segs[0].seconds, elapsed:0, running:false, timer:null};
   $("ck-name").textContent=builderWorkout.name;
   buildProfile(segs);
@@ -550,8 +551,9 @@ function startRun(){
   tryLockPortrait();
   paintSegment(true);
   updatePlay();
+  if(voiceOn) setTimeout(()=>announce(curSeg()),260); // immediate confirmation the voice works
   // auto-start after a beat
-  setTimeout(()=>{ if(run && !run.running) togglePlay(); }, 700);
+  setTimeout(()=>{ if(run && !run.running) togglePlay(); }, 900);
 }
 function buildProfile(segs){
   const tot=totalSecs(segs)||1;
@@ -657,7 +659,7 @@ function closeCockpit(){
   releaseWakeLock();
   run=null;cockpit.classList.remove("on");
 }
-$("ck-play").onclick=togglePlay;
+$("ck-play").onclick=()=>{primeMedia();togglePlay();};
 $("ck-close").onclick=closeCockpit;
 $("ck-skip").onclick=()=>{if(run&&run.idx<run.segs.length-1)jumpTo(run.idx+1);else if(run)finish();};
 $("ck-prev").onclick=()=>{
@@ -666,7 +668,7 @@ $("ck-prev").onclick=()=>{
   else jumpTo(run.idx-1);
 };
 $("t-sound").onclick=()=>{soundOn=!soundOn;$("t-sound").classList.toggle("on",soundOn);if(soundOn){ensureAudio();beep(660,0.08);}};
-$("t-voice").onclick=()=>{voiceOn=!voiceOn;$("t-voice").classList.toggle("on",voiceOn);};
+$("t-voice").onclick=()=>{voiceOn=!voiceOn;$("t-voice").classList.toggle("on",voiceOn);if(voiceOn){primeVoice();if(run)say(`Zone ${Z(curSeg().zone).n}, ${Z(curSeg().zone).name}`);}};
 
 /* ---- keep-awake (Screen Wake Lock) ---- */
 let wakeLock=null;
@@ -702,8 +704,27 @@ function beep(freq,dur){
 }
 function say(text){
   if(!("speechSynthesis"in window))return;
-  try{const u=new SpeechSynthesisUtterance(text);u.rate=1.05;u.pitch=1;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
+  try{
+    speechSynthesis.resume(); // iOS sometimes leaves the engine paused
+    const u=new SpeechSynthesisUtterance(text);
+    u.rate=1.05;u.pitch=1;u.volume=1;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }catch(e){}
 }
+/* iOS blocks speech unless the FIRST utterance is fired inside a real tap.
+   primeVoice() runs once from a user gesture to unlock the engine. */
+let voicePrimed=false;
+function primeVoice(){
+  if(voicePrimed||!("speechSynthesis"in window))return;
+  try{
+    const u=new SpeechSynthesisUtterance(" ");
+    u.volume=0; // silent unlock
+    speechSynthesis.speak(u);
+    voicePrimed=true;
+  }catch(e){}
+}
+function primeMedia(){ ensureAudio(); primeVoice(); }
 function announce(s){
   const z=Z(s.zone);const mins=Math.round(s.seconds/60);
   let t=`Zone ${z.n}, ${z.name}`;
